@@ -1,0 +1,393 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Regular Language Closure Operations Simulator</title>
+<script src="cytoscape.min.js"></script>
+<style>
+  * { box-sizing: border-box; }
+  body { font-family: Segoe UI, Arial, sans-serif; margin: 0; padding: 16px; background: #f1f5f9; color: #0f172a; }
+  h1 { margin: 0 0 4px; font-size: 22px; }
+  .sub { margin: 0 0 12px; color: #475569; font-size: 14px; }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 12px; }
+  .grid3 { display: grid; grid-template-columns: 2fr 1fr; gap: 12px; margin-bottom: 12px; }
+  .card { background: #fff; border-radius: 10px; padding: 12px; box-shadow: 0 1px 3px rgba(0,0,0,.12); }
+  .card h3 { margin: 0 0 8px; font-size: 16px; }
+  textarea { width: 100%; font-family: Consolas, monospace; font-size: 13px; margin-top: 6px; }
+  select, input[type=text], button { font-size: 14px; padding: 6px 10px; border-radius: 6px; border: 1px solid #94a3b8; }
+  button { background: #1d4ed8; color: #fff; border: none; cursor: pointer; }
+  button:hover { background: #1e40af; }
+  button.sec { background: #475569; }
+  .graph { width: 100%; border: 1px solid #e2e8f0; border-radius: 8px; background: #fff; }
+  .graph.small { height: 240px; }
+  .graph.big { height: 420px; }
+  .bar { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-bottom: 12px; }
+  .hint { font-size: 12px; color: #64748b; margin-top: 4px; }
+  .err { background: #fee2e2; color: #991b1b; padding: 8px 12px; border-radius: 8px; margin-bottom: 12px; }
+  #stepList { list-style: none; margin: 8px 0 0; padding: 0; height: 330px; overflow-y: auto; font-family: Consolas, monospace; font-size: 13px; border: 1px solid #e2e8f0; border-radius: 8px; }
+  #stepList li { padding: 4px 8px; border-bottom: 1px solid #f1f5f9; }
+  #stepList li.now { background: #fecaca; font-weight: bold; }
+  table { border-collapse: collapse; font-size: 14px; }
+  th, td { border: 1px solid #cbd5e1; padding: 4px 10px; text-align: center; }
+  th { background: #e2e8f0; }
+  .ok { color: #15803d; font-weight: bold; }
+  .no { color: #b91c1c; font-weight: bold; }
+  .legend { font-size: 12px; color: #475569; margin-top: 6px; }
+</style>
+</head>
+<body>
+
+<h1>Regular Language Closure Operations Simulator</h1>
+<p class="sub">DFA A aur DFA B daalo, operation chuno, <b>Build</b> dabao, phir <b>Next</b> se construction step-by-step dekho.</p>
+<div id="err" class="err" style="display:none"></div>
+
+<div class="grid2">
+  <div class="card">
+    <h3>DFA A</h3>
+    <select id="preA"></select>
+    <textarea id="txtA" rows="9" spellcheck="false"></textarea>
+    <div class="hint">Format: <code>src,symbol -&gt; dst</code>. Missing transition chhod sakte ho (dead state auto-add hogi).</div>
+    <div id="gA" class="graph small"></div>
+  </div>
+  <div class="card">
+    <h3>DFA B</h3>
+    <select id="preB"></select>
+    <textarea id="txtB" rows="9" spellcheck="false"></textarea>
+    <div class="hint">Format same hai. Alphabets alag hon to dono ka union liya jaata hai.</div>
+    <div id="gB" class="graph small"></div>
+  </div>
+</div>
+
+<div class="card bar">
+  <b>Operation:</b>
+  <select id="opSel">
+    <option value="union">A ∪ B (Union)</option>
+    <option value="intersection">A ∩ B (Intersection)</option>
+    <option value="difference">A − B (Difference)</option>
+    <option value="complement">Complement of A</option>
+  </select>
+  <button id="btnBuild">Build</button>
+</div>
+
+<div class="grid3">
+  <div class="card">
+    <h3>Result DFA</h3>
+    <div id="gR" class="graph big"></div>
+    <div class="legend">Double border = accepting state &nbsp;|&nbsp; Hara = start state &nbsp;|&nbsp; Laal = current step &nbsp;|&nbsp; Orange = string ka path</div>
+  </div>
+  <div class="card">
+    <h3>Steps <span id="stepCount" style="font-weight:normal;font-size:13px"></span></h3>
+    <div class="bar" style="margin-bottom:6px">
+      <button id="btnPrev" class="sec">◀ Back</button>
+      <button id="btnNext">Next ▶</button>
+      <button id="btnAuto" class="sec">Auto-play</button>
+      <button id="btnAll" class="sec">Show all</button>
+    </div>
+    <div class="bar" style="margin-bottom:0">
+      Speed: <input id="speed" type="range" min="200" max="2000" step="100" value="800">
+      <span id="speedVal">800 ms</span>
+    </div>
+    <ul id="stepList"></ul>
+  </div>
+</div>
+
+<div class="grid2">
+  <div class="card">
+    <h3>Transition table (Result)</h3>
+    <div id="tbl"></div>
+  </div>
+  <div class="card">
+    <h3>String test</h3>
+    <div class="bar">
+      <input id="strIn" type="text" placeholder="e.g. abba (khaali = ε)">
+      <button id="btnTest">Test</button>
+    </div>
+    <div id="testOut"></div>
+  </div>
+</div>
+
+<script src="logic.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+
+const PRESETS = {
+  "Even number of a's": "states: e, o\nstart: e\naccept: e\ne,a -> o\ne,b -> e\no,a -> e\no,b -> o",
+  "Ends with b": "states: x, y\nstart: x\naccept: y\nx,a -> x\nx,b -> y\ny,a -> x\ny,b -> y",
+  "Contains 'ab'": "states: s0, s1, s2\nstart: s0\naccept: s2\ns0,a -> s1\ns0,b -> s0\ns1,a -> s1\ns1,b -> s2\ns2,a -> s2\ns2,b -> s2",
+  "Starts with a (incomplete)": "states: p0, p1\nstart: p0\naccept: p1\np0,a -> p1\np1,a -> p1\np1,b -> p1",
+  "Length multiple of 3": "states: n0, n1, n2\nstart: n0\naccept: n0\nn0,a -> n1\nn0,b -> n1\nn1,a -> n2\nn1,b -> n2\nn2,a -> n0\nn2,b -> n0"
+};
+
+let A = null, B = null, R = null, op = "union";
+let steps = [], cur = 0, timer = null;
+let gA = null, gB = null, gR = null;
+
+/* ---------- Parsing ---------- */
+function parseDFA(text, label) {
+  const states = [], sigma = new Set();
+  const d = { states: [], sigma: [], start: null, accept: [], delta: {} };
+  const addState = s => { if (!states.includes(s)) states.push(s); };
+  const lines = text.split("\n").map(l => l.trim()).filter(l => l && !l.startsWith("#"));
+  for (const line of lines) {
+    let m;
+    if ((m = line.match(/^states\s*:\s*(.*)$/i))) {
+      m[1].split(",").map(x => x.trim()).filter(Boolean).forEach(addState);
+    } else if ((m = line.match(/^start\s*:\s*(\S+)$/i))) {
+      d.start = m[1];
+    } else if ((m = line.match(/^accept\s*:\s*(.*)$/i))) {
+      d.accept = m[1].split(",").map(x => x.trim()).filter(Boolean);
+    } else if ((m = line.match(/^(\S+?)\s*,\s*(\S)\s*(?:->|→)\s*(\S+)$/))) {
+      const s = m[1], c = m[2], t = m[3];
+      addState(s); addState(t); sigma.add(c);
+      d.delta[s] = d.delta[s] || {};
+      if (d.delta[s][c] && d.delta[s][c] !== t)
+        throw new Error(`${label}: ${s} pe '${c}' ki do transitions hain. Ye NFA hoga, sirf DFA allowed hai.`);
+      d.delta[s][c] = t;
+    } else {
+      throw new Error(`${label}: ye line samajh nahi aayi: "${line}"`);
+    }
+  }
+  if (!d.start) throw new Error(`${label}: start state nahi diya (start: q0)`);
+  if (!states.includes(d.start)) throw new Error(`${label}: start state '${d.start}' states mein nahi hai`);
+  for (const a of d.accept)
+    if (!states.includes(a)) throw new Error(`${label}: accept state '${a}' states mein nahi hai`);
+  if (sigma.size === 0) throw new Error(`${label}: koi transition nahi mili`);
+  d.states = states;
+  d.sigma = [...sigma].sort();
+  states.forEach(s => { d.delta[s] = d.delta[s] || {}; });
+  return d;
+}
+
+/* ---------- Graph helpers ---------- */
+const STYLE = [
+  { selector: "node", style: {
+      "label": "data(label)", "text-valign": "center", "text-halign": "center",
+      "background-color": "#ffffff", "border-width": 2, "border-color": "#334155",
+      "width": "label", "height": "label", "padding": "10px", "shape": "ellipse", "font-size": 12 } },
+  { selector: "node[start = 1]", style: { "background-color": "#bbf7d0" } },
+  { selector: "node[acc = 1]", style: { "border-style": "double", "border-width": 6 } },
+  { selector: "edge", style: {
+      "curve-style": "bezier", "target-arrow-shape": "triangle", "label": "data(label)",
+      "font-size": 12, "width": 2, "line-color": "#64748b", "target-arrow-color": "#64748b",
+      "text-background-color": "#ffffff", "text-background-opacity": 1, "text-background-padding": 2 } },
+  { selector: "node.path", style: { "border-color": "#f59e0b", "background-color": "#fde68a" } },
+  { selector: "node.cur", style: { "border-color": "#dc2626", "background-color": "#fecaca" } },
+  { selector: "edge.cur", style: { "line-color": "#dc2626", "target-arrow-color": "#dc2626", "width": 4 } }
+];
+
+function toElements(d) {
+  const els = [], grp = {};
+  d.states.forEach(s => els.push({ data: {
+    id: s, label: s, acc: d.accept.includes(s) ? 1 : 0, start: s === d.start ? 1 : 0 } }));
+  d.states.forEach(s => {
+    for (const c of d.sigma) {
+      const t = d.delta[s] && d.delta[s][c];
+      if (t !== undefined) {
+        const id = s + ">" + t;
+        if (!grp[id]) grp[id] = { from: s, to: t, syms: [] };
+        grp[id].syms.push(c);
+      }
+    }
+  });
+  Object.keys(grp).forEach(id => els.push({ data: {
+    id, source: grp[id].from, target: grp[id].to,
+    label: grp[id].syms.join(","), full: grp[id].syms.join(",") } }));
+  return els;
+}
+
+function makeGraph(containerId, dfa, old) {
+  if (old) old.destroy();
+  const cy = cytoscape({ container: $(containerId), elements: toElements(dfa), style: STYLE, wheelSensitivity: 0.2 });
+  cy.layout({ name: "breadthfirst", directed: true, roots: cy.getElementById(dfa.start),
+              padding: 15, spacingFactor: 1.2 }).run();
+  cy.fit(undefined, 20);
+  return cy;
+}
+
+/* ---------- Build ---------- */
+function showError(msg) { const e = $("err"); e.textContent = msg; e.style.display = "block"; }
+function hideError() { $("err").style.display = "none"; }
+
+function build() {
+  stopAuto();
+  if (typeof cytoscape === "undefined") { showError("Cytoscape load nahi hua. Internet check karo (ya local cytoscape.min.js use karo)."); return; }
+  try {
+    A = parseDFA($("txtA").value, "DFA A");
+    B = parseDFA($("txtB").value, "DFA B");
+  } catch (e) { showError(e.message); return; }
+  hideError();
+
+  const sig = [...new Set([...A.sigma, ...B.sigma])].sort();
+  A.sigma = sig; B.sigma = sig;
+  op = $("opSel").value;
+
+  const log = [];
+  if (op === "union" || op === "intersection") R = product(A, B, op, log);
+  else if (op === "difference") R = difference(A, B, log);
+  else R = complement(A, log);
+
+  steps = log.map(text => {
+    let m;
+    if ((m = text.match(/^(.+) on '(.)' → (.+) \[(NEW|already)\]$/)))
+      return { text, type: "t", from: m[1], sym: m[2], to: m[3] };
+    if ((m = text.match(/^Start pair = (.+)$/)))
+      return { text, type: "s", node: m[1] };
+    return { text, type: "i" };
+  });
+
+  gA = makeGraph("gA", A, gA);
+  gB = makeGraph("gB", B, gB);
+  gR = makeGraph("gR", R, gR);
+  $("testOut").innerHTML = "";
+  cur = 0;
+  render();
+}
+
+/* ---------- Render current step ---------- */
+function render() {
+  if (!R) return;
+  const showAll = (op === "complement");
+  const vis = new Set(), edgeSyms = {}, revealed = new Set();
+
+  for (let i = 0; i < cur; i++) {
+    const s = steps[i];
+    if (s.type === "s") vis.add(s.node);
+    if (s.type === "t") {
+      vis.add(s.from); vis.add(s.to);
+      const k = s.from + ">" + s.to;
+      if (!edgeSyms[k]) edgeSyms[k] = new Set();
+      edgeSyms[k].add(s.sym);
+      revealed.add(s.from + "|" + s.sym);
+    }
+  }
+
+  gR.batch(() => {
+    gR.nodes().forEach(n => {
+      n.style("display", (showAll || vis.has(n.id())) ? "element" : "none");
+      n.removeClass("cur"); n.removeClass("path");
+    });
+    gR.edges().forEach(e => {
+      const set = edgeSyms[e.id()];
+      if (showAll) { e.style("display", "element"); e.data("label", e.data("full")); }
+      else if (set) { e.style("display", "element"); e.data("label", [...set].sort().join(",")); }
+      else e.style("display", "none");
+      e.removeClass("cur");
+    });
+    if (cur > 0) {
+      const s = steps[cur - 1];
+      if (s.type === "t") {
+        gR.getElementById(s.from).addClass("cur");
+        gR.getElementById(s.to).addClass("cur");
+        gR.getElementById(s.from + ">" + s.to).addClass("cur");
+      } else if (s.type === "s") {
+        gR.getElementById(s.node).addClass("cur");
+      }
+    }
+  });
+
+  // step list
+  const ul = $("stepList");
+  ul.innerHTML = "";
+  for (let i = 0; i < cur; i++) {
+    const li = document.createElement("li");
+    li.textContent = (i + 1) + ". " + steps[i].text;
+    if (i === cur - 1) li.className = "now";
+    ul.appendChild(li);
+  }
+  ul.scrollTop = ul.scrollHeight;
+  $("stepCount").textContent = `(${cur} / ${steps.length})`;
+
+  renderTable(showAll, vis, revealed);
+}
+
+function renderTable(showAll, vis, revealed) {
+  let h = "<table><tr><th>State</th>" + R.sigma.map(c => `<th>${c}</th>`).join("") + "</tr>";
+  for (const s of R.states) {
+    if (!showAll && !vis.has(s)) continue;
+    const mark = (s === R.start ? "→ " : "") + (R.accept.includes(s) ? "* " : "");
+    h += `<tr><td>${mark}${s}</td>`;
+    for (const c of R.sigma) {
+      const known = showAll || revealed.has(s + "|" + c);
+      h += `<td>${known ? R.delta[s][c] : "·"}</td>`;
+    }
+    h += "</tr>";
+  }
+  h += "</table><div class='hint'>→ start, * accepting</div>";
+  $("tbl").innerHTML = h;
+}
+
+/* ---------- Controls ---------- */
+function next() { if (cur < steps.length) { cur++; render(); } else stopAuto(); }
+function prev() { if (cur > 0) { cur--; render(); } }
+function showAllSteps() { stopAuto(); cur = steps.length; render(); }
+
+function startAuto() {
+  if (!R) return;
+  stopAuto();
+  if (cur >= steps.length) cur = 0;
+  timer = setInterval(next, parseInt($("speed").value));
+  $("btnAuto").textContent = "Pause";
+}
+function stopAuto() {
+  if (timer) { clearInterval(timer); timer = null; }
+  $("btnAuto").textContent = "Auto-play";
+}
+
+/* ---------- String test ---------- */
+function testString() {
+  if (!R) { showError("Pehle Build dabao."); return; }
+  hideError();
+  const s = $("strIn").value.trim();
+  for (const ch of s) {
+    if (!R.sigma.includes(ch)) { showError(`'${ch}' alphabet {${R.sigma.join(",")}} mein nahi hai.`); return; }
+  }
+  const ra = run(A, s), rb = run(B, s), rr = run(R, s);
+  let expected;
+  if (op === "union") expected = ra.ok || rb.ok;
+  else if (op === "intersection") expected = ra.ok && rb.ok;
+  else if (op === "difference") expected = ra.ok && !rb.ok;
+  else expected = !ra.ok;
+
+  const row = (name, r) =>
+    `<tr><td>${name}</td><td>${r.path.join(" → ")}</td><td class="${r.ok ? "ok" : "no"}">${r.ok ? "Accept" : "Reject"}</td></tr>`;
+  $("testOut").innerHTML =
+    `<div>String: <b>${s === "" ? "ε (empty)" : s}</b></div>` +
+    "<table><tr><th>Machine</th><th>Path</th><th>Result</th></tr>" +
+    row("A", ra) + row("B", rb) + row("Result", rr) + "</table>" +
+    `<div style="margin-top:8px">Expected (A, B ke hisaab se): <b>${expected ? "Accept" : "Reject"}</b> → ` +
+    (expected === rr.ok ? "<span class='ok'>✔ match</span>" : "<span class='no'>✘ mismatch</span>") + "</div>";
+
+  stopAuto();
+  cur = steps.length; render();
+  rr.path.forEach(id => gR.getElementById(id).addClass("path"));
+}
+
+/* ---------- Init ---------- */
+function fillPresets(selId, txtId, def) {
+  const sel = $(selId);
+  Object.keys(PRESETS).forEach(k => {
+    const o = document.createElement("option"); o.value = k; o.textContent = k; sel.appendChild(o);
+  });
+  sel.value = def;
+  $(txtId).value = PRESETS[def];
+  sel.addEventListener("change", () => { $(txtId).value = PRESETS[sel.value]; });
+}
+
+fillPresets("preA", "txtA", "Even number of a's");
+fillPresets("preB", "txtB", "Starts with a (incomplete)");
+
+$("btnBuild").addEventListener("click", build);
+$("btnNext").addEventListener("click", () => { stopAuto(); next(); });
+$("btnPrev").addEventListener("click", () => { stopAuto(); prev(); });
+$("btnAll").addEventListener("click", showAllSteps);
+$("btnAuto").addEventListener("click", () => timer ? stopAuto() : startAuto());
+$("btnTest").addEventListener("click", testString);
+$("speed").addEventListener("input", () => {
+  $("speedVal").textContent = $("speed").value + " ms";
+  if (timer) startAuto();
+});
+
+build();
+</script>
+</body>
+</html>
